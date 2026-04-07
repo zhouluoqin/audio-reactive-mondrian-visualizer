@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mondrian Growth System</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.2/gsap.min.js"></script>
+    
+    <style>
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            /* Beige spatial gradient background */
+            background: radial-gradient(circle at center, #f5f5dc 0%, #d4cbb3 100%);
+            font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+            color: #111;
+        }
+
+        #canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 2rem;
+            box-sizing: border-box;
+        }
+
+        .pointer-events-auto {
+            pointer-events: auto;
+        }
+
+        #audio-upload {
+            display: none;
+        }
+
+        .btn {
+            background: #111;
+            color: #eee;
+            border: 2px solid #111;
+            padding: 0.6rem 1.5rem;
+            text-transform: uppercase;
+            font-size: 0.75rem;
+            font-weight: bold;
+            letter-spacing: 0.1em;
+            cursor: pointer;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            text-align: center;
+            backdrop-filter: blur(4px);
+        }
+
+        .btn:hover {
+            background: #eee;
+            color: #111;
+            transform: translateY(-2px);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+        }
+        
+        .btn:active {
+            transform: translateY(0);
+        }
+
+        #flash-overlay {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: white;
+            opacity: 0;
+            pointer-events: none;
+            z-index: 20;
+        }
+
+        .mondrian-box {
+            border: 4px solid #111;
+            background: rgba(255, 255, 255, 0.8);
+            backdrop-filter: blur(8px);
+        }
+    </style>
+</head>
+<body>
+    <div id="canvas-container"></div>
+    <div id="flash-overlay"></div>
+    
+    <div id="ui-layer">
+        <div class="flex justify-between items-start pointer-events-auto">
+            <div>
+                <h1 class="text-3xl font-black tracking-widest text-black mb-1">MONDRIAN GROWTH SYSTEM</h1>
+                <p class="text-sm text-gray-800 tracking-wider font-medium">Upload a sound and let geometry pulse into space.</p>
+                <div class="mt-4 flex flex-col gap-1 items-start">
+                    <div id="status-display" class="text-xs font-bold px-3 py-1 bg-black text-white inline-block uppercase tracking-wider">STATUS: WAITING FOR AUDIO</div>
+                    <div id="track-name" class="text-xs font-bold text-gray-800 uppercase tracking-widest mt-1"></div>
+                </div>
+            </div>
+            
+            <div class="flex flex-col gap-3 items-end w-56">
+                <label for="audio-upload" class="btn w-full">Upload Audio</label>
+                <input type="file" id="audio-upload" accept="audio/*">
+                
+                <button id="btn-play-pause" class="btn w-full hidden">Play / Pause</button>
+                <button id="btn-reset" class="btn w-full">Reset System</button>
+                <button id="btn-auto-rotate" class="btn w-full">Auto Rotate: ON</button>
+                <button id="btn-snapshot" class="btn w-full">Top View Snapshot</button>
+            </div>
+        </div>
+        
+        <div class="flex justify-between items-end pointer-events-auto">
+            <div class="mondrian-box p-5 max-w-sm text-xs text-black font-medium leading-relaxed">
+                <p class="font-black mb-2 border-b-4 border-black pb-2 text-sm uppercase tracking-widest">Interactions</p>
+                <ul class="space-y-2">
+                    <li><span class="font-bold">Mouse Move:</span> Spatial repulsion field.</li>
+                    <li><span class="font-bold">Click Space:</span> Trigger a pulse & release a block.</li>
+                    <li><span class="font-bold">Shift + Drag:</span> Spatial composition reorder.</li>
+                    <li><span class="font-bold">Drag:</span> Rotate camera viewpoint.</li>
+                </ul>
+            </div>
+            
+            <div class="flex flex-col items-end gap-1">
+                <!-- Mondrian Logo decorative -->
+                <div class="w-16 h-16 border-[4px] border-black flex flex-row shadow-xl bg-white transform rotate-3 hover:rotate-0 transition-transform duration-500">
+                    <div class="w-1/2 h-full border-r-[4px] border-black bg-white"></div>
+                    <div class="w-1/2 h-full flex flex-col">
+                        <div class="w-full h-1/2 bg-[#e63946] border-b-[4px] border-black"></div>
+                        <div class="w-full h-1/2 flex flex-row">
+                            <div class="w-1/2 h-full border-r-[4px] border-black bg-white"></div>
+                            <div class="w-1/2 h-full bg-[#1d3557]"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- GLOBAL VARIABLES ---
+        let scene, camera, renderer, controls;
+        let modules = [];
+        let mainFrame;
+        let beatLight;
+        const MAX_MODULES = 150;
+
+        let audioEl = new Audio();
+        let audioContext, analyser, source;
+        let dataArray;
+        let isPlaying = false;
+        let beatCooldown = 0;
+
+        let mouse = new THREE.Vector2(-9999, -9999);
+        let raycaster = new THREE.Raycaster();
+        
+        let isShiftDragging = false;
+        let shiftStartX = 0, shiftStartY = 0;
+        let globalShiftOffset = new THREE.Vector2();
+        let targetGlobalShift = new THREE.Vector2();
+        
+        let isAutoRotate = true;
+
+        // Mondrian Palette: White (dominates), Red, Blue, Yellow
+        const colors = [
+            0xffffff, 0xffffff, 0xffffff, 0xffffff, 0xffffff, 
+            0xe63946, // Red
+            0x1d3557, // Blue
+            0xf4a261  // Yellow
+        ];
+
+        // --- UTILS ---
+        // Generates actual 3D meshes for thick black lines along the edges of a box
+        function createThickEdgesMesh(w, h, d, thickness) {
+            const group = new THREE.Group();
+            const material = new THREE.MeshBasicMaterial({ color: 0x000000 });
+            
+            const geoX = new THREE.BoxGeometry(w + thickness, thickness, thickness);
+            const geoY = new THREE.BoxGeometry(thickness, h + thickness, thickness);
+            const geoZ = new THREE.BoxGeometry(thickness, thickness, d + thickness);
+
+            const positions = [
+                [0, h/2, d/2, geoX], [0, h/2, -d/2, geoX], [0, -h/2, d/2, geoX], [0, -h/2, -d/2, geoX],
+                [w/2, 0, d/2, geoY], [w/2, 0, -d/2, geoY], [-w/2, 0, d/2, geoY], [-w/2, 0, -d/2, geoY],
+                [w/2, h/2, 0, geoZ], [w/2, -h/2, 0, geoZ], [-w/2, h/2, 0, geoZ], [-w/2, -h/2, 0, geoZ]
+            ];
+
+            positions.forEach(pos => {
+                const mesh = new THREE.Mesh(pos[3], material);
+                mesh.position.set(pos[0], pos[1], pos[2]);
+                group.add(mesh);
+            });
+
+            return group;
+        }
+
+        // --- INIT THREE.JS ---
+        function initScene() {
+            const container = document.getElementById('canvas-container');
+            
+            scene = new THREE.Scene();
+            // Subtle fog to blend with the background
+            scene.fog = new THREE.FogExp2(0xd4cbb3, 0.012);
+
+            camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.set(30, 20, 40);
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+            container.appendChild(renderer.domElement);
+
+            controls = new THREE.OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.autoRotate = isAutoRotate;
+            controls.autoRotateSpeed = 0.5;
+            controls.maxDistance = 100;
+
+            // Lights (creating a sense of light for the blocks)
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.7);
+            scene.add(ambientLight);
+
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+            dirLight.position.set(20, 30, 20);
+            scene.add(dirLight);
+
+            const fillLight = new THREE.DirectionalLight(0xe3dac9, 0.5);
+            fillLight.position.set(-20, -10, -20);
+            scene.add(fillLight);
+
+            beatLight = new THREE.PointLight(0xffffff, 0, 50);
+            beatLight.position.set(0, 0, 0);
+            scene.add(beatLight);
+
+            // Create Main Outer Frame (Architectural Skeleton)
+            mainFrame = createThickEdgesMesh(24, 32, 24, 0.6);
+            scene.add(mainFrame);
+
+            initCore();
+
+            window.addEventListener('resize', onWindowResize);
+            
+            // Interaction listeners
+            window.addEventListener('mousemove', onMouseMove);
+            window.addEventListener('mousedown', onMouseDown);
+            window.addEventListener('mouseup', onMouseUp);
+            window.addEventListener('click', onClick);
+
+            animate();
+        }
+
+        function initCore() {
+            // Clear existing
+            modules.forEach(mod => scene.remove(mod.mesh));
+            modules = [];
+
+            // Spawn initial dormant state
+            for (let i = 0; i < 6; i++) {
+                const mod = spawnModule(
+                    (Math.random() - 0.5) * 8,
+                    (Math.random() - 0.5) * 8,
+                    (Math.random() - 0.5) * 8
+                );
+                mod.velocity.multiplyScalar(0.05); // Very slow drift for initial state
+            }
+        }
+
+        // --- MODULE GENERATOR ---
+        function spawnModule(x, y, z, forceType = null, isBass = false) {
+            const group = new THREE.Group();
+            
+            // Base scaling for mondrian proportions
+            let baseUnit = 1 + Math.random() * 2;
+            if (isBass) baseUnit *= 1.5; // Larger blocks on bass
+
+            let w = baseUnit * (Math.floor(Math.random() * 3) + 1);
+            let h = baseUnit * (Math.floor(Math.random() * 3) + 1);
+            let d = baseUnit * (Math.floor(Math.random() * 3) + 1);
+            const thickness = 0.3;
+
+            const typeValue = forceType === 'small_color' ? 0.9 : Math.random();
+            let colorMesh = null;
+            let frameMesh = null;
+
+            if (forceType === 'small_color') {
+                w = h = d = 1.5 + Math.random();
+            }
+
+            // Decide geometry composition
+            if (typeValue < 0.25 && forceType !== 'small_color') {
+                // 1. Hollow Frame Box
+                frameMesh = createThickEdgesMesh(w, h, d, thickness);
+                group.add(frameMesh);
+            } else if (typeValue < 0.45 && forceType !== 'small_color') {
+                // 2. Rectangular Plane
+                const planeColor = colors[Math.floor(Math.random() * colors.length)];
+                const mat = new THREE.MeshStandardMaterial({ color: planeColor, roughness: 0.1, metalness: 0.2 });
+                colorMesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.1), mat);
+                group.add(colorMesh);
+                frameMesh = createThickEdgesMesh(w, h, 0.1, thickness);
+                group.add(frameMesh);
+            } else {
+                // 3. Solid Block
+                let boxColor = colors[Math.floor(Math.random() * colors.length)];
+                if (forceType === 'small_color') {
+                    // Force a non-white color
+                    const vibrantColors = [0xe63946, 0x1d3557, 0xf4a261];
+                    boxColor = vibrantColors[Math.floor(Math.random() * vibrantColors.length)];
+                }
+
+                const mat = new THREE.MeshStandardMaterial({ 
+                    color: boxColor, 
+                    roughness: 0.1, 
+                    metalness: 0.2 
+                });
+                colorMesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+                group.add(colorMesh);
+                frameMesh = createThickEdgesMesh(w, h, d, thickness);
+                group.add(frameMesh);
+            }
+
+            group.position.set(x, y, z);
+            scene.add(group);
+
+            // Pop-out pudding animation
+            group.scale.set(0.001, 0.001, 0.001);
+            gsap.to(group.scale, {
+                x: 1, y: 1, z: 1,
+                duration: 1.5,
+                ease: "elastic.out(1, 0.4)"
+            });
+
+            // Calculate drift direction (outward from center + random)
+            const dir = new THREE.Vector3(x, y, z).normalize();
+            if (dir.lengthSq() === 0) dir.set(0, 1, 0);
+            const randomVel = new THREE.Vector3(
+                (Math.random() - 0.5),
+                (Math.random() - 0.5),
+                (Math.random() - 0.5)
+            ).normalize();
+            
+            const speed = isBass ? 0.08 : (0.02 + Math.random() * 0.04);
+            const velocity = dir.lerp(randomVel, 0.6).normalize().multiplyScalar(speed);
+
+            const mod = {
+                mesh: group,
+                colorMesh: colorMesh,
+                frameMesh: frameMesh,
+                basePosition: new THREE.Vector3(x, y, z),
+                velocity: velocity,
+                repelOffset: new THREE.Vector3(),
+                shiftOffset: new THREE.Vector3(),
+                createdAt: performance.now(),
+                isFading: false
+            };
+
+            modules.push(mod);
+
+            // Cleanup oldest if too many
+            if (modules.length > MAX_MODULES) {
+                removeModule(modules[0]);
+            }
+
+            return mod;
+        }
+
+        function removeModule(mod) {
+            if (mod.isFading) return;
+            mod.isFading = true;
+            gsap.to(mod.mesh.scale, {
+                x: 0, y: 0, z: 0,
+                duration: 0.8,
+                ease: "power2.in",
+                onComplete: () => {
+                    scene.remove(mod.mesh);
+                    const index = modules.indexOf(mod);
+                    if (index > -1) modules.splice(index, 1);
+                }
+            });
+        }
+
+        function triggerPulse(x, y, z, isBass = false) {
+            // Main frame shake
+            gsap.killTweensOf(mainFrame.scale);
+            mainFrame.scale.set(1, 1, 1);
+            gsap.to(mainFrame.scale, {
+                x: 1.05, y: 1.05, z: 1.05,
+                duration: 0.3,
+                yoyo: true,
+                repeat: 1,
+                ease: "power2.out"
+            });
+
+            // Light flash
+            beatLight.intensity = 200;
+            gsap.killTweensOf(beatLight);
+            gsap.to(beatLight, { intensity: 0, duration: 1 });
+
+            // Spawn blocks
+            const count = isBass ? (Math.floor(Math.random() * 2) + 2) : (Math.floor(Math.random() * 2) + 1);
+            for (let i = 0; i < count; i++) {
+                const offsetX = (Math.random() - 0.5) * 8;
+                const offsetY = (Math.random() - 0.5) * 8;
+                const offsetZ = (Math.random() - 0.5) * 8;
+                spawnModule(x + offsetX, y + offsetY, z + offsetZ, null, isBass);
+            }
+        }
+
+        // --- AUDIO SETUP ---
+        function setupAudio() {
+            if (audioContext) return;
+            const AudioContext = window.AudioContext || window.webkitAudioContext;
+            audioContext = new AudioContext();
+            analyser = audioContext.createAnalyser();
+            analyser.fftSize = 256;
+            
+            source = audioContext.createMediaElementSource(audioEl);
+            source.connect(analyser);
+            analyser.connect(audioContext.destination);
+            
+            dataArray = new Uint8Array(analyser.frequencyBinCount);
+        }
+
+        function analyzeAudio() {
+            if (!analyser || audioEl.paused) return;
+            
+            analyser.getByteFrequencyData(dataArray);
+            
+            let bass = 0, mid = 0, high = 0;
+            for (let i = 0; i < 10; i++) bass += dataArray[i];
+            bass /= 10;
+            
+            for (let i = 10; i < 50; i++) mid += dataArray[i];
+            mid /= 40;
+            
+            for (let i = 50; i < 100; i++) high += dataArray[i];
+            high /= 50;
+            
+            // Bass triggers main beats
+            beatCooldown--;
+            if (bass > 210 && beatCooldown <= 0) {
+                const spawnRadius = 15;
+                const rx = (Math.random() - 0.5) * spawnRadius;
+                const ry = (Math.random() - 0.5) * spawnRadius;
+                const rz = (Math.random() - 0.5) * spawnRadius;
+                
+                triggerPulse(rx, ry, rz, true);
+                beatCooldown = 25; // Frame cooldown
+            }
+
+            // Mid affects main frame thickness/breathing
+            if (mid > 150) {
+                const s = 1 + (mid - 150) * 0.001;
+                if (!gsap.isTweening(mainFrame.scale)) {
+                    mainFrame.scale.set(s, s, s);
+                }
+            } else if (!gsap.isTweening(mainFrame.scale)) {
+                mainFrame.scale.set(1, 1, 1);
+            }
+
+            // High freq pops small vibrant blocks and creates emission
+            if (high > 180 && Math.random() < 0.1) {
+                spawnModule(
+                    (Math.random() - 0.5) * 20, 
+                    (Math.random() - 0.5) * 20, 
+                    (Math.random() - 0.5) * 20, 
+                    'small_color'
+                );
+            }
+
+            // Emissive glow based on high frequency
+            modules.forEach(mod => {
+                if (mod.colorMesh && mod.colorMesh.material) {
+                    if (high > 160) {
+                        mod.colorMesh.material.emissive.setHex(mod.colorMesh.material.color.getHex());
+                        mod.colorMesh.material.emissiveIntensity = (high - 160) * 0.005;
+                    } else {
+                        mod.colorMesh.material.emissiveIntensity = 0;
+                    }
+                }
+            });
+        }
+
+        // --- INTERACTIONS ---
+        function onMouseMove(event) {
+            // Update mouse coordinates for raycaster
+            mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+            mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+
+            if (isShiftDragging) {
+                const dx = event.clientX - shiftStartX;
+                const dy = event.clientY - shiftStartY;
+                targetGlobalShift.x += dx * 0.08;
+                targetGlobalShift.y -= dy * 0.08;
+                shiftStartX = event.clientX;
+                shiftStartY = event.clientY;
+            }
+        }
+
+        function onMouseDown(event) {
+            if (event.shiftKey) {
+                isShiftDragging = true;
+                controls.enabled = false;
+                shiftStartX = event.clientX;
+                shiftStartY = event.clientY;
+            }
+        }
+
+        function onMouseUp() {
+            if (isShiftDragging) {
+                isShiftDragging = false;
+                controls.enabled = true;
+                targetGlobalShift.set(0, 0); // Spring back smoothly
+            }
+        }
+
+        function onClick(event) {
+            if (event.shiftKey || event.target.closest('.pointer-events-auto')) return;
+
+            // Trigger a manual pulse at the projected 3D plane location
+            raycaster.setFromCamera(mouse, camera);
+            const planeNormal = new THREE.Vector3(0, 0, 1).applyQuaternion(camera.quaternion);
+            const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(planeNormal, new THREE.Vector3(0, 0, 0));
+            
+            const intersectPoint = new THREE.Vector3();
+            if (raycaster.ray.intersectPlane(plane, intersectPoint)) {
+                triggerPulse(intersectPoint.x, intersectPoint.y, intersectPoint.z);
+            }
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // --- MAIN LOOP ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            controls.update();
+            analyzeAudio();
+
+            // Setup mouse ray for repulsion
+            raycaster.setFromCamera(mouse, camera);
+            const ray = raycaster.ray;
+            const repelRadius = 12;
+
+            // Shift interpolation
+            globalShiftOffset.lerp(targetGlobalShift, 0.05);
+
+            for (let i = modules.length - 1; i >= 0; i--) {
+                const mod = modules[i];
+
+                // 1. Continuous Outward Drift
+                mod.basePosition.add(mod.velocity);
+
+                // 2. Mouse Repulsion Field (Cylinder around mouse ray)
+                const distToRay = ray.distanceToPoint(mod.basePosition);
+                const targetRepel = new THREE.Vector3();
+                
+                if (distToRay < repelRadius && !isShiftDragging) {
+                    const closestPoint = ray.closestPointToPoint(mod.basePosition, new THREE.Vector3());
+                    const force = Math.pow((repelRadius - distToRay) / repelRadius, 2); // easing curve
+                    const dir = new THREE.Vector3().subVectors(mod.basePosition, closestPoint).normalize();
+                    if(dir.lengthSq() === 0) dir.set(1, 0, 0); // fallback
+                    targetRepel.copy(dir).multiplyScalar(force * 15); // Strong repulsion
+                }
+                
+                mod.repelOffset.lerp(targetRepel, 0.1);
+
+                // 3. Composition Shift Parallax
+                const depthFactor = 1 + (Math.abs(mod.basePosition.z) * 0.02);
+                mod.shiftOffset.set(
+                    globalShiftOffset.x * depthFactor,
+                    globalShiftOffset.y * depthFactor,
+                    0
+                );
+
+                // Apply final position
+                mod.mesh.position.copy(mod.basePosition).add(mod.repelOffset).add(mod.shiftOffset);
+
+                // Gentle rotation for old modules to feel alive
+                if (mod.velocity.length() < 0.05) {
+                    mod.mesh.rotation.x += 0.001;
+                    mod.mesh.rotation.y += 0.001;
+                }
+
+                // Distance cull
+                if (mod.basePosition.length() > 120) {
+                    removeModule(mod);
+                }
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        // --- UI CONTROLS ---
+        const btnPlayPause = document.getElementById('btn-play-pause');
+        const statusDisplay = document.getElementById('status-display');
+
+        document.getElementById('audio-upload').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            
+            const url = URL.createObjectURL(file);
+            audioEl.src = url;
+            
+            document.getElementById('track-name').innerText = file.name;
+            statusDisplay.innerText = 'STATUS: READY';
+            statusDisplay.className = "text-xs font-bold px-3 py-1 bg-white text-black border-2 border-black inline-block uppercase tracking-wider";
+            
+            btnPlayPause.classList.remove('hidden');
+            
+            setupAudio();
+            
+            // Auto play
+            audioContext.resume().then(() => {
+                audioEl.play();
+                isPlaying = true;
+                statusDisplay.innerText = 'STATUS: PLAYING PULSE';
+            });
+        });
+
+        btnPlayPause.addEventListener('click', () => {
+            if (!audioContext) return;
+            if (audioEl.paused) {
+                audioContext.resume();
+                audioEl.play();
+                statusDisplay.innerText = 'STATUS: PLAYING PULSE';
+                statusDisplay.className = "text-xs font-bold px-3 py-1 bg-white text-black border-2 border-black inline-block uppercase tracking-wider";
+            } else {
+                audioEl.pause();
+                statusDisplay.innerText = 'STATUS: SYSTEM PAUSED';
+                statusDisplay.className = "text-xs font-bold px-3 py-1 bg-black text-white inline-block uppercase tracking-wider";
+            }
+        });
+
+        document.getElementById('btn-reset').addEventListener('click', () => {
+            initCore();
+            // Reset rotation smoothly
+            gsap.to(camera.position, { x: 30, y: 20, z: 40, duration: 1.5, ease: "power2.inOut" });
+            gsap.to(controls.target, { x: 0, y: 0, z: 0, duration: 1.5, ease: "power2.inOut" });
+        });
+
+        document.getElementById('btn-auto-rotate').addEventListener('click', (e) => {
+            isAutoRotate = !isAutoRotate;
+            controls.autoRotate = isAutoRotate;
+            e.target.innerText = `Auto Rotate: ${isAutoRotate ? 'ON' : 'OFF'}`;
+            if(isAutoRotate){
+                e.target.style.background = '#111';
+                e.target.style.color = '#eee';
+            } else {
+                e.target.style.background = '#eee';
+                e.target.style.color = '#111';
+            }
+        });
+
+        // Top View Snapshot
+        document.getElementById('btn-snapshot').addEventListener('click', () => {
+            // Disable interactions during snapshot
+            const prevAuto = controls.autoRotate;
+            controls.autoRotate = false;
+            
+            const startPos = camera.position.clone();
+            const startTarget = controls.target.clone();
+            
+            // Move camera to top view
+            gsap.to(camera.position, {
+                x: 0, y: 60, z: 0,
+                duration: 1.5,
+                ease: "power3.inOut"
+            });
+            gsap.to(controls.target, {
+                x: 0, y: 0, z: 0,
+                duration: 1.5,
+                ease: "power3.inOut",
+                onComplete: () => {
+                    // Flash effect
+                    const flash = document.getElementById('flash-overlay');
+                    gsap.to(flash, {
+                        opacity: 1, 
+                        duration: 0.1, 
+                        yoyo: true, 
+                        repeat: 1,
+                        onComplete: () => {
+                            // Take snapshot
+                            renderer.render(scene, camera);
+                            const dataURL = renderer.domElement.toDataURL('image/png');
+                            const link = document.createElement('a');
+                            link.download = 'mondrian_snapshot.png';
+                            link.href = dataURL;
+                            link.click();
+                            
+                            // Return to original view
+                            gsap.to(camera.position, {
+                                x: startPos.x, y: startPos.y, z: startPos.z,
+                                duration: 1.5,
+                                ease: "power3.inOut"
+                            });
+                            gsap.to(controls.target, {
+                                x: startTarget.x, y: startTarget.y, z: startTarget.z,
+                                duration: 1.5,
+                                ease: "power3.inOut",
+                                onComplete: () => {
+                                    controls.autoRotate = prevAuto;
+                                }
+                            });
+                        }
+                    });
+                }
+            });
+        });
+
+        audioEl.addEventListener('ended', () => {
+            statusDisplay.innerText = 'STATUS: DRIFTING';
+            statusDisplay.className = "text-xs font-bold px-3 py-1 bg-black text-white inline-block uppercase tracking-wider";
+        });
+
+        // Start
+        initScene();
+    </script>
+</body>
+</html>
